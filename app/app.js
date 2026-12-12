@@ -6,7 +6,7 @@ let revision = -1;
 let begin = 0;
 let end = 0;
 let mode = "";
-let editing = false;
+let viewedStep = "";
 let pending = false;
 let stopped = false;
 let requestVersion = 0;
@@ -81,19 +81,19 @@ function showMode() {
   }
   el("prompt-details").hidden = !mode;
   if (mode && state.job?.prompts) setValue("prompt", state.job.prompts[mode]);
-  el("current-srt").hidden = mode === "local";
   setText("repair-how", mode === "local"
-    ? "貼給 Codex 修好後，等工具偵測繁中字幕，再按一次輸出。"
-    : "使用網頁版時，把目前的繁中 SRT 和修正提示詞一併上傳，匯入修正版後再按輸出。");
+    ? "貼給 Codex 修好後，等工具偵測字幕檔，再重新嘗試輸出。"
+    : "使用網頁版時，把目前的繁中字幕檔與修正提示詞一起交給 AI，再將修正版上傳到這裡。");
 }
 
-function drawFlow(step, finished) {
+function drawFlow(step, current, finished) {
   const flow = el("flow");
   const index = stages.indexOf(step);
+  const reached = stages.indexOf(current);
   for (const [position, item] of [...flow.children].entries()) {
     const active = !finished && position === index;
     item.classList.toggle("active", active);
-    item.classList.toggle("done", finished || position < index);
+    item.classList.toggle("done", !active && (finished || position < reached));
     item.classList.toggle("running", active && state.busy);
     if (active) item.setAttribute("aria-current", "step");
     else item.removeAttribute("aria-current");
@@ -128,9 +128,14 @@ function showProgress() {
 
 function toggleControls() {
   const locked = pending || state.busy || stopped;
-  for (const id of ["new", "history", "exit", "transcribe", "upload", "render"]) el(id).disabled = locked;
+  for (const id of ["new", "history", "exit", "transcribe", "upload", "render", "repair-upload", "repair-retry", "repair-back", "selection-back", "translation-back", "edit"]) el(id).disabled = locked;
   el("load-form").querySelector("button").disabled = locked;
   el("render").disabled ||= !state.job?.translated;
+  el("repair-retry").disabled ||= !state.job?.translated;
+  for (const button of el("flow").querySelectorAll("[data-view]")) {
+    const allowed = button.dataset.view === "validate" ? repairStep() : state.job?.original;
+    button.disabled = locked || !allowed;
+  }
   const tracks = state.info?.audioLanguages;
   if (tracks?.length && !state.info.audioFormats?.[""]) el("transcribe").disabled ||= !tracks.includes(el("language").value);
   el("folder").disabled = pending || stopped;
@@ -155,7 +160,7 @@ function drawStatus(next) {
   if (state.revision !== revision) {
     revision = state.revision;
     mode = "";
-    editing = false;
+    viewedStep = "";
     el("local-steps").querySelector("details").open = false;
     el("prompt-details").open = false;
     setValue("youtube", state.info ? "https://www.youtube.com/watch?v=" + state.info.id : "");
@@ -170,36 +175,56 @@ function drawStatus(next) {
     }
   }
   const job = state.job;
-  const done = !!job?.result && !editing && !state.busy && !state.error;
-  const isRepair = state.issues.length > 0;
-  const step = state.busy ? state.stage : isRepair ? "validate" : job?.original ? "translate" : "select";
-  drawFlow(step, done);
-  el("selection").hidden = !!job?.original || state.busy;
+  const isRepair = repairStep();
+  const finished = !!job?.result && !state.busy && !state.error && !isRepair;
+  const current = state.busy ? state.stage : finished ? "video" : isRepair ? "validate" : job?.original ? "translate" : "select";
+  const step = state.busy ? current : viewedStep || current;
+  const showResult = finished && !viewedStep;
+  drawFlow(step, current, showResult);
+  el("selection").hidden = step !== "select" || state.busy;
+  el("selection-back").hidden = !viewedStep;
+  el("translation-back").hidden = !viewedStep || current === "translate";
+  setText("translation-back", isRepair ? "返回校驗結果" : "返回輸出結果");
   el("loaded").hidden = !state.info;
   el("working").hidden = !state.busy;
   if (state.info) showAudioTrack();
   if (state.busy) showProgress();
-  el("translation").hidden = !job?.original || done || state.busy;
-  el("repair").hidden = !isRepair || state.busy;
-  el("result").hidden = !done;
+  el("translation").hidden = step !== "translate" || !job?.original || state.busy;
+  el("repair").hidden = step !== "validate" || !isRepair || state.busy;
+  el("result").hidden = !showResult;
   el("decision").hidden = !job?.translated && !mode;
   el("render").hidden = !job?.translated;
   if (job?.original) {
     const language = [...el("language").options].find(option => option.value === job.language)?.textContent || job.language;
     setText("project-summary", state.info.title + " · " + job.range.map(formatTime).join(" – ") + " · " + language);
-    setText("subtitle-state", job.translated ? "已讀取這個專案的繁中 SRT" : "等待繁中 SRT");
+    setText("subtitle-state", job.translated ? "已讀取這個專案的繁中字幕檔" : "等待翻譯完成的繁中字幕檔（.srt）");
     showMode();
   }
   if (isRepair) {
-    setText("repair-description", state.issues.length + " 句超過可用時間。只需修這些句子，再按「輸出 MP4 與 SRT」。");
+    const hasIssues = state.issues.length > 0;
+    setText("repair-title", hasIssues ? "有幾句需要縮短" : "已上傳修正後的字幕檔");
+    setText("repair-description", hasIssues
+      ? state.issues.length + " 句超過可用時間。只需修這些句子，再重新嘗試輸出。"
+      : "重新嘗試輸出時，會再次檢查字幕和配音時長。");
+    el("repair-guidance").hidden = !hasIssues;
     setValue("issues", issueText());
   }
-  if (done) {
+  if (showResult) {
     el("adjustments").hidden = !job.adjusted.length;
     setText("adjustments", "已自動微調 " + job.adjusted.length + " 句的小幅超時。");
   }
   showNotice(requestError || (!isRepair ? state.error : ""));
   toggleControls();
+}
+
+function repairStep() {
+  return state.issues.length > 0 || (state.stage === "validate" && !state.busy && !state.error);
+}
+
+function goTo(step) {
+  viewedStep = step;
+  requestError = "";
+  drawStatus(state);
 }
 
 function issueText() {
@@ -246,7 +271,7 @@ async function action(name, data = {}) {
       return;
     }
     if (name === "reopen") el("projects").close();
-    if (name === "render") editing = false;
+    if (name === "render" || name === "transcribe") viewedStep = "";
     await refresh();
     return true;
   } catch (error) {
@@ -289,7 +314,14 @@ for (const key of ["local", "web"]) {
     if (state.job?.prompts) copyText(state.job.prompts[key]);
   });
 }
-el("edit").addEventListener("click", () => { editing = true; drawStatus(state); });
+el("edit").addEventListener("click", () => goTo("translate"));
+el("repair-back").addEventListener("click", () => goTo("translate"));
+for (const id of ["selection-back", "translation-back"]) el(id).addEventListener("click", () => goTo(""));
+for (const button of el("flow").querySelectorAll("[data-view]")) {
+  button.addEventListener("click", () => goTo(button.dataset.view === "validate" ? "" : button.dataset.view));
+}
+el("repair-retry").addEventListener("click", () => action("render"));
+el("repair-upload").addEventListener("click", () => el("upload").click());
 el("copy-repair").addEventListener("click", () => copyText(repairPrompt()));
 el("upload").addEventListener("change", async event => {
   const [file] = event.target.files;

@@ -595,7 +595,8 @@ class Handler(BaseHTTPRequestHandler):
                     if app.task.running:
                         raise ValueError("請等待目前作業完成後再匯入。")
                     app.import_srt(body["subtitle"])
-                    app.task = ActiveTask()
+                    was_repairing = app.task.stage == "validate" and not app.task.running
+                    app.task = ActiveTask(stage="validate" if was_repairing else "")
             elif route == "api/render":
                 app.start(app.narration, "validate", "正在核對繁中字幕")
             elif route in {"api/new", "api/reopen"}:

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PACKAGING = ROOT / "packaging"
 DIST = ROOT / "dist"
 BUILD = ROOT / "build"
-VERSION = "2.1.1"
+VERSION = (ROOT / "VERSION").read_text(encoding="ascii").strip()
 TITLE = "貝爾中文配音工具"
 ASSETS = json.loads((PACKAGING / "downloads.json").read_text(encoding="utf-8"))
 SHARED = ("ggml-small-q5_1.bin", "whisper-src.tar.gz")
@@ -166,7 +166,7 @@ def populate_app(platform, assets, source, work, app):
         "-r", str(PACKAGING / "requirements.txt"))
 
 
-def build(platform, assets, source, work):
+def build(platform, assets, source, work, build_number):
     windows = platform == "windows"
     bundle = work / ("Bel-Dub" if windows else f"{TITLE}-Mac")
     bundle.mkdir()
@@ -185,13 +185,14 @@ def build(platform, assets, source, work):
         launcher.chmod(0o755)
         plist = plistlib.loads((PACKAGING / "launchers" / "Info.plist").read_bytes())
         plist["CFBundleShortVersionString"] = VERSION
-        plist["CFBundleVersion"] = "4"
+        plist["CFBundleVersion"] = str(5 + build_number)
         (contents / "Info.plist").write_bytes(plistlib.dumps(plist))
         populate_app(platform, assets, source, work, contents / "Resources")
         run("codesign", "--force", "--deep", "--sign", "-", str(mac))
         run("codesign", "--verify", "--deep", "--strict", str(mac))
 
-    output = DIST / f"Bel-Dub-{'Windows' if windows else 'Mac'}-v{VERSION}.zip"
+    suffix = f"-build.{build_number}" if build_number else ""
+    output = DIST / f"Bel-Dub-{'Windows' if windows else 'Mac'}-v{VERSION}{suffix}.zip"
     staged = output.with_suffix(".partial.zip")
     staged.unlink(missing_ok=True)
     if windows:
@@ -211,7 +212,10 @@ def build(platform, assets, source, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=("mac", "windows", "all"))
+    parser.add_argument("--build-number", type=int, default=0, help="Use a unique version for CI ZIPs")
     args = parser.parse_args()
+    if args.build_number < 0:
+        parser.error("--build-number must be non-negative")
     platforms = {"mac", "windows"} if args.platform == "all" else {args.platform}
     cache = BUILD / "cache"
     cache.mkdir(parents=True, exist_ok=True)
@@ -221,7 +225,7 @@ def main():
         work = Path(directory)
         source = whisper_source(assets["whisper-src.tar.gz"], work)
         for platform in sorted(platforms):
-            build(platform, assets, source, work)
+            build(platform, assets, source, work, args.build_number)
 
 
 if __name__ == "__main__":

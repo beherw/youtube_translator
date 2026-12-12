@@ -1,4 +1,4 @@
-# 貝爾中文配音工具 2.1.1
+# 貝爾中文配音工具
 
 貝爾製作
 
@@ -6,8 +6,8 @@
 
 到 [GitHub Releases](https://github.com/beherw/youtube_translator/releases) 選版本，在 **Assets** 下載對應的執行版：
 
-- **Windows 64 位元** → `Bel-Dub-Windows-v2.1.1.zip`
-- **Mac Apple 晶片** → `Bel-Dub-Mac-v2.1.1.zip`
+- **Windows 64 位元** → `Bel-Dub-Windows-*.zip`
+- **Mac Apple 晶片** → `Bel-Dub-Mac-*.zip`
 
 GitHub 會存放並提供這兩個 ZIP。此 repo 目前是私人，請先登入有權限的 GitHub 帳號。GitHub 顯示的 `Source code (zip)` 是程式原始碼，下載可執行版請選上面列出的檔名。
 
@@ -23,7 +23,7 @@ GitHub 會存放並提供這兩個 ZIP。此 repo 目前是私人，請先登入
 
 1. 貼上 YouTube 網址並載入。選原語，確認下方顯示將使用的 YouTube 音軌，再設定畫質與起訖時間。畫質預設最高 720p，可改選 360p、480p 或 1080p。下載與成品均使用選到的畫質。點「下載選段並轉錄」。進度列會顯示目前階段。有足夠進度資料時會顯示估計剩餘時間。
 2. 在「AI 翻譯」選 **本機 Codex** 或 **網頁版 ChatGPT**。本機 Codex 會依提示詞讀寫該專案的檔案。用網頁版時，下載原語 SRT，上傳給 ChatGPT 並貼上提示詞。下載它回傳的繁中 SRT，再點「匯入繁中 SRT」。
-3. 確認看到「已讀取這個專案的繁中 SRT」後，點 **輸出 MP4 與 SRT**。工具會檢查字幕、生成配音、處理小幅超時並合成影片。無法安全微調的句子會列出時間點和實際秒數。可自己縮句，或點「複製修正提示詞」請 AI 只改報錯句，再重新輸出。未改動句子會沿用配音快取。
+3. 確認工具已讀取繁中字幕檔（.srt）後，點 **輸出 MP4 與 SRT**。如果有超時句，校驗頁會列出時間點和實際秒數。可下載目前的字幕檔，自己縮句或複製提示詞請 AI 修。把修正版上傳回校驗頁，再點「重新嘗試輸出 MP4 與 SRT」。左側可返回影片範圍或 AI 翻譯。
 4. 下載 **中文 MP4** 和 **繁中 SRT**。要上傳 YouTube 時，先在 YouTube 工作室上傳 MP4。只想自己看，將瀏覽權限設為「私人」。需要播放器可切換的繁中字幕，再到影片的「字幕」上傳 SRT，選「含時間資訊」。
 
 ## 管理專案
@@ -40,7 +40,7 @@ YouTube 同一支影片可能有多條配音。2.1 會優先下載符合所選�
 
 ## Windows 啟動修復
 
-Windows 2.1.1 會從工具包載入 Python 標準函式庫。請用「全部解壓縮」，在解壓後的 Bel-Dub 資料夾雙擊 Start.cmd。如果資料夾由 OneDrive 同步，請確保整個資料夾已下載到本機。若仍報檔案缺少，先解壓到非同步的本機資料夾，例如 C:\Tools。
+Windows 2.1.1 起會從工具包載入 Python 標準函式庫。請用「全部解壓縮」，在解壓後的 Bel-Dub 資料夾雙擊 Start.cmd。如果資料夾由 OneDrive 同步，請確保整個資料夾已下載到本機。若仍報檔案缺少，先解壓到非同步的本機資料夾，例如 C:\Tools。
 
 ## 從其他電腦打包
 
@@ -59,6 +59,6 @@ uv run --no-project --python 3.12 python packaging/build.py all
 專案的媒體、字幕和語音快取在工具工作資料夾管理。第三方元件與來源見 [THIRD-PARTY.txt](packaging/THIRD-PARTY.txt)。
 
 
-## 發佈新版 Release
+## 自動發佈新版
 
-更新 `packaging/build.py` 的版本後提交，再打包兩個平台。到 [Releases](https://github.com/beherw/youtube_translator/releases) 點 **Draft a new release**，建立對應的 `v版本號` 標籤，選擇這次打包用的提交。把兩份 `Bel-Dub-*.zip` 加到 Assets，再點 **Publish release**。版本標籤、原始碼和 ZIP 會留在同一個 Release，平常分享 Release 網址即可。
+每次推送 `main`，GitHub Actions 都會打包 Mac 和 Windows，成功後發佈新的 Release。標籤以 `VERSION` 和該次工作流程的編號組成，例如 `v2.1.2-build.2`。同一次工作流程重跑時沿用同一個標籤。最近一次成功的版本可從 [最新 Release](https://github.com/beherw/youtube_translator/releases/latest) 取用。

@@ -1,6 +1,8 @@
 name: Build portable ZIPs
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       platform:
@@ -19,19 +21,73 @@ jobs:
   package:
     runs-on: macos-15
     timeout-minutes: 25
+    outputs:
+      tag: ${{ steps.build.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v7
       - name: Build distribution
+        id: build
         env:
-          PLATFORM: ${{ inputs.platform }}
+          PLATFORM: ${{ inputs.platform || 'all' }}
         run: |
           test "$(uname -m)" = arm64
-          uv run --no-project --python 3.12 python packaging/build.py "$PLATFORM"
+          args=("$PLATFORM")
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            base_version="$(<VERSION)"
+            echo "tag=v${base_version}-build.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+            args+=(--build-number "$GITHUB_RUN_NUMBER")
+          fi
+          uv run --no-project --python 3.12 python packaging/build.py "${args[@]}"
       - name: Save the finished ZIPs
         uses: actions/upload-artifact@v4
         with:
           name: Bel-Dub-portable
           path: dist/Bel-Dub-*.zip
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
+
+  release:
+    if: github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bel-Dub-portable
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.package.outputs.tag }}
+        run: |
+          test -n "$TAG"
+          mac_zip="dist/Bel-Dub-Mac-${TAG}.zip"
+          windows_zip="dist/Bel-Dub-Windows-${TAG}.zip"
+          test -s "$mac_zip"
+          test -s "$windows_zip"
+
+          if existing="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish 2>/dev/null)"; then
+            test "$(jq -r .targetCommitish <<< "$existing")" = "$GITHUB_SHA"
+            if [[ "$(jq -r .isDraft <<< "$existing")" == "false" ]]; then
+              exit 0
+            fi
+            gh release upload "$TAG" "$mac_zip" "$windows_zip" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            cat > release-notes.md <<EOF
+          貝爾製作
+
+          解壓對應平台的 ZIP。Windows 雙擊 Start.cmd，Mac 雙擊貝爾中文配音工具.app。
+          [使用說明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md)
+          EOF
+            gh release create "$TAG" "$mac_zip" "$windows_zip" --repo "$GITHUB_REPOSITORY" \
+              --draft --target "$GITHUB_SHA" --title "貝爾中文配音工具 ${TAG#v}" --notes-file release-notes.md
+          fi
+
+          head_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          latest=false
+          if [[ "$head_sha" == "$GITHUB_SHA" ]]; then latest=true; fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"

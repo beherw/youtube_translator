@@ -17,11 +17,11 @@
   <main>
     <aside class="sidebar" aria-label="製作進度">
       <ol class="flow" id="flow">
-        <li data-step="select"><span>選取影片範圍</span></li>
+        <li data-step="select"><button type="button" class="step-link" data-view="select" disabled>選取影片範圍</button></li>
         <li data-step="download"><span>下載影片</span></li>
         <li data-step="transcribe"><span>轉錄原語字幕</span></li>
-        <li data-step="translate"><span>AI 翻譯</span></li>
-        <li data-step="validate"><span>校驗翻譯</span></li>
+        <li data-step="translate"><button type="button" class="step-link" data-view="translate" disabled>AI 翻譯</button></li>
+        <li data-step="validate"><button type="button" class="step-link" data-view="validate" disabled>校驗翻譯</button></li>
         <li data-step="audio"><span>合成音檔</span></li>
         <li data-step="video"><span>合成影片</span></li>
       </ol>
@@ -31,6 +31,7 @@
     <div class="workspace">
       <section id="selection" class="panel">
         <h1>選取影片範圍</h1>
+        <button id="selection-back" class="quiet step-back" hidden>返回目前步驟</button>
         <form id="load-form">
           <label for="youtube">YouTube 網址</label>
           <div class="joined"><input id="youtube" type="url" placeholder="https://www.youtube.com/watch?v=…" required><button type="submit" class="primary">載入影片</button></div>
@@ -72,6 +73,7 @@
 
       <section id="translation" class="panel" hidden>
         <h1>AI 翻譯</h1>
+        <button id="translation-back" class="quiet step-back" hidden>返回目前步驟</button>
         <p id="project-summary" class="project-summary"></p>
         <div class="options" role="group" aria-label="選擇翻譯工具">
           <button id="tab-local" class="option" aria-pressed="false"><strong>本機 Codex</strong><span>直接讀寫專案字幕</span></button>
@@ -79,19 +81,18 @@
         </div>
 
         <div id="local-steps" class="instructions" hidden>
-          <p>複製提示詞貼給 Codex。它會讀取原語字幕，將繁中 SRT 存回這個專案。儲存後這裡會自動偵測。</p>
+          <p>複製提示詞貼給 Codex。它會讀取原語字幕，將翻譯字幕檔（.srt）存回這個專案。儲存後這裡會自動偵測。</p>
           <button id="copy-local" class="secondary">複製 Codex 提示詞</button>
-          <details class="fallback"><summary>手動匯入繁中字幕</summary><label class="button secondary" for="upload">選擇 SRT</label></details>
+          <details class="fallback"><summary>手動匯入繁中字幕</summary><label class="button secondary" for="upload">選擇繁中字幕檔（.srt）</label></details>
         </div>
 
         <div id="web-steps" class="instructions" hidden>
           <ol class="handoff">
-            <li><span>把原語 SRT 上傳到 ChatGPT。</span><a class="button secondary" href="download/original">下載原語 SRT</a></li>
+            <li><span>把原語字幕檔（.srt）上傳到 ChatGPT。</span><a class="button secondary" href="download/original">下載原語字幕檔</a></li>
             <li><span>貼上提示詞，讓 ChatGPT 校正名詞並翻譯。</span><button id="copy-web" class="secondary">複製提示詞</button></li>
-            <li><span>下載翻好的 SRT，再匯入這裡。</span><label class="button secondary" for="upload">匯入繁中 SRT</label></li>
+            <li><span>下載翻譯完成的字幕檔（.srt），再匯入這裡。</span><label class="button secondary" for="upload">匯入繁中字幕檔</label></li>
           </ol>
         </div>
-        <input type="file" id="upload" accept=".srt" class="sr-only">
         <details class="fallback" id="prompt-details" hidden><summary>查看提示詞</summary><label class="sr-only" for="prompt">提示詞</label><textarea id="prompt" rows="9" readonly></textarea></details>
         <div class="decision" id="decision" hidden>
           <span id="subtitle-state" role="status"></span>
@@ -99,27 +100,35 @@
         </div>
       </section>
 
+      <input type="file" id="upload" accept=".srt" class="sr-only" aria-label="選擇繁中字幕檔">
       <section id="repair" class="panel" hidden>
-        <h1>有幾句需要縮短</h1>
+        <button id="repair-back" class="quiet step-back">← 回到上一步</button>
+        <h1 id="repair-title">有幾句需要縮短</h1>
         <p id="repair-description"></p>
-        <div class="actions repair-actions">
-          <button id="copy-repair" class="primary">複製修正提示詞</button>
-          <a id="current-srt" class="button secondary" href="download/translated">下載目前的繁中 SRT</a>
+        <div id="repair-guidance">
+          <button id="copy-repair" class="secondary">複製修正提示詞</button>
+          <p id="repair-how"></p>
+          <details class="fallback"><summary>查看超時句子</summary><label class="sr-only" for="issues">超時清單</label><textarea id="issues" readonly rows="7"></textarea></details>
         </div>
-        <p id="repair-how"></p>
-        <details class="fallback"><summary>查看超時句子</summary><label class="sr-only" for="issues">超時清單</label><textarea id="issues" readonly rows="7"></textarea></details>
+        <div class="actions repair-files">
+          <a id="current-srt" class="button secondary" href="download/translated">下載目前的繁中字幕檔（.srt）</a>
+          <button id="repair-upload" class="secondary">重新上傳修正後的字幕檔</button>
+        </div>
+        <div class="decision">
+          <button id="repair-retry" class="primary">重新嘗試輸出 MP4 與 SRT</button>
+        </div>
       </section>
 
       <section id="result" class="panel" hidden>
         <h1>配音完成</h1>
         <p id="adjustments" hidden></p>
-        <div class="actions"><a class="button primary" href="download/mp4">下載中文 MP4</a><a class="button secondary" href="download/srt">下載繁中 SRT</a></div>
+        <div class="actions"><a class="button primary" href="download/mp4">下載中文 MP4</a><a class="button secondary" href="download/srt">下載繁中字幕檔（.srt）</a></div>
         <div class="youtube-help">
           <h2>發佈到 YouTube</h2>
           <ol>
             <li>到 <a href="https://studio.youtube.com/" target="_blank" rel="noreferrer">YouTube 工作室 ↗</a> 的「建立 → 上傳影片」，選擇中文 MP4。</li>
             <li>在「瀏覽權限」選私人、不公開或公開。只給自己看就選「私人」。</li>
-            <li>若要提供可切換的繁中字幕，到該影片的「字幕」上傳繁中 SRT，選「含時間資訊」。</li>
+            <li>若要提供可切換的繁中字幕，到該影片的「字幕」上傳繁中字幕檔（.srt），選「含時間資訊」。</li>
           </ol>
         </div>
         <button id="edit" class="quiet">返回修改字幕</button>
