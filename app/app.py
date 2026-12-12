@@ -244,7 +244,8 @@ def prompts(directory, info):
 1. 先校術語，再開始翻譯。從標題與原文確認主題、作品／副本和影片段落。用「作品或副本名稱＋原文關鍵詞」找 2～3 份獨立文字資料，優先採正式繁中用語，再參考台灣社群寫法和日／英文攻略。用表格列出原詞／辨識誤寫、採用譯名、來源或待確認。來源衝突時以原作者上下文為準，外部攻略只拿來確認名詞與機制，不能拿別的打法蓋掉原作者的站位、數字、方位、標記或分工。若無法查網頁，請明說並保留可信的日／英原詞，別假稱查過。
 2. 專名固定，普通口語自然。避免直譯外語簡稱。例如攻略裡日文「頭割り」可以是台灣常說的「分攤」，「黄色の子」可說「黃標玩家」。如果原文講圈的邊緣，保留「前緣」等位置資訊，勿簡化成可能改變位置的「圈前」。只修有上下文支持的辨識錯誤。繁中有明確共識時，同一名詞全片統一。
 3. 逐段估配音時長。可用秒數＝下一句開始－本句開始，末句只用它自己的範圍。初稿以每秒約 4 個實際讀音估算，2 秒約 8 字、3 秒約 12 字、6 秒約 24 字，標點停頓、英文字母、長專名、數字都要留空間。先刪「接著、請注意、如圖」等可省的語助詞，保留判定條件和差異。不夠就合併語意相連、畫面不換段的相鄰字幕，沿用第一句起點和末句終點，不能把兩次不同機制合成一次。配音時長要讓程式實測。
-4. 交付完整 UTF-8 繁中 SRT，保持片段原本時間基準、順序、不重疊、不漏段。術語表、來源網址和待確認項目另外交付，不能混進 SRT。用文字資料核對即可。長稿可按章節分批翻，後續沿用同一份詞表，最後合併成一份。
+4. 先把中文當作連續的旁白讀一遍，再切字幕。每段盡量以完整分句或有自然停頓的位置收尾。把「因為、如果、但是、所以、另外」放在它所帶出的句子開頭，別留在上一段尾端。「一把」和它修飾的名詞、技能名和後面接續的成分也不要拆開。可參考相鄰的原文字幕，把句子重新分配到相鄰時間窗；有連續實戰判定的段落仍要保留動作的時點。若原文刻意停頓、轉場或換主題，保留停頓。
+5. 交付完整 UTF-8 繁中 SRT，保持片段原本時間基準、順序、不重疊、不漏段。術語表、來源網址和待確認項目另外交付，不能混進 SRT。用文字資料核對即可。長稿可按章節分批翻，後續沿用同一份詞表，最後合併成一份。
 """
     local = f"{common}\n原始字幕：{original}\n請把繁中 SRT 寫到：{translated}\n請保留 original.srt。"
     web = f"""{common}
@@ -325,6 +326,7 @@ class App:
                 digest = subtitle_hash(job)
                 marker = job / "result.json"
                 current = result_current(job, digest)
+                result_meta = read_json(marker) if current else {}
                 data["job"] = {
                     "id": job.name, "folder": str(job),
                     "range": [settings["start_original"], settings["end_original"]],
@@ -333,8 +335,10 @@ class App:
                     "translated": bool(digest), "result": current,
                     "subtitleRevision": digest[:12],
                     "alternativesReady": bool(repair_options(job, digest)),
-                    "selectedVariants": read_json(marker).get("variants", []) if current else [],
-                    "adjusted": read_json(marker).get("adjusted", []) if current else [],
+                    "selectedVariants": result_meta.get("variants", []),
+                    "adjusted": result_meta.get("adjusted", []),
+                    "joined": result_meta.get("joined", []),
+                    "extension": result_meta.get("extension", 0),
                     "prompts": prompts(job, settings.get("info", self.info))
                                if (job / "original.srt").exists() else None,
                 }
@@ -565,8 +569,10 @@ class App:
                 run_progress([tool("ffmpeg"), "-nostats", "-progress", "pipe:1", *command[1:]], progress)
                 if path.read_bytes() != original:
                     raise ValueError("字幕在合成途中有變更，請再按一次輸出。")
-            adjusted, chosen = dub.render(SimpleNamespace(subtitles=frozen, voice=dub.VOICE), self.update, mux, options)
-        write_json(job / "result.json", {"sha256": render_digest(digest, options), "adjusted": adjusted, "variants": chosen})
+            adjusted, chosen, joined, holds = dub.render(SimpleNamespace(subtitles=frozen, voice=dub.VOICE), self.update, mux, options)
+        write_json(job / "result.json", {"sha256": render_digest(digest, options), "adjusted": adjusted,
+                                         "variants": chosen, "joined": joined,
+                                         "extension": sum(extra for _, extra in holds)})
         self.update("done", None, "")
 
 

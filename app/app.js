@@ -220,6 +220,8 @@ function drawStatus(next) {
     const summary = [];
     if (job.adjusted.length) summary.push("已自動微調 " + job.adjusted.length + " 句的小幅超時。");
     if (job.selectedVariants?.length) summary.push("已採用 " + job.selectedVariants.length + " 句試配通過的短版。");
+    if (job.joined?.length) summary.push("已改善 " + job.joined.length + " 處句中銜接。");
+    if (job.extension) summary.push("已自動延長畫面 " + job.extension.toFixed(2) + " 秒。");
     el("adjustments").hidden = !summary.length;
     setText("adjustments", summary.join(" "));
   }
@@ -257,7 +259,7 @@ function webRepairBudget(cue) {
 
 function repairPrompt() {
   const guidance = "優先移除可省的措辭，保留技能名、判定、方位、數字和分工。"
-    + "例如「站在目標圈最前端」可縮成「站圈前緣」。";
+    + "例如「站在目標圈最前端」可縮成「站圈前緣」。請連同前後句一起讀，避免把「因為」等連接詞留在一句的結尾。";
   if (mode === "local") {
     return state.job.prompts.repair.local + "\n\n"
       + "只縮短下列超時的字幕，其他段落與時間軸保持原樣。"
