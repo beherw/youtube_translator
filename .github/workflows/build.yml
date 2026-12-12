@@ -1,0 +1,37 @@
+name: Build portable ZIPs
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to package
+        type: choice
+        options:
+          - all
+          - mac
+          - windows
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+      - name: Build distribution
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          test "$(uname -m)" = arm64
+          uv run --no-project --python 3.12 python packaging/build.py "$PLATFORM"
+      - name: Save the finished ZIPs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bel-Dub-portable
+          path: dist/Bel-Dub-*.zip
+          if-no-files-found: error
+          retention-days: 7
