@@ -91,10 +91,25 @@ def matches_subtitle(marker, digest):
     return bool(digest and marker.is_file() and read_json(marker).get("sha256") == digest)
 
 
+def repair_options(job, digest):
+    try:
+        plan = read_json(job / "repairs.json")
+    except (FileNotFoundError, ValueError):
+        return {}
+    return plan.get("options", {}) if plan.get("revision") == digest else {}
+
+
+def render_digest(digest, options):
+    if not options:
+        return digest
+    encoded = json.dumps(options, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(f"{digest}\n{encoded}".encode("utf-8")).hexdigest()
+
+
 def result_current(job, digest=None):
     if digest is None:
         digest = subtitle_hash(job)
-    return (matches_subtitle(job / "result.json", digest)
+    return (matches_subtitle(job / "result.json", render_digest(digest, repair_options(job, digest)))
             and all((job / "result" / name).exists() for name in OUTPUTS))
 
 
@@ -232,10 +247,12 @@ def prompts(directory, info):
 4. 交付完整 UTF-8 繁中 SRT，保持片段原本時間基準、順序、不重疊、不漏段。術語表、來源網址和待確認項目另外交付，不能混進 SRT。用文字資料核對即可。長稿可按章節分批翻，後續沿用同一份詞表，最後合併成一份。
 """
     local = f"{common}\n原始字幕：{original}\n請把繁中 SRT 寫到：{translated}\n請保留 original.srt。"
-    web = f"{common}\n我會附上 original.srt。請交付可下載的 zh-TW.srt 或完整 SRT 純文字。"
+    web = f"""{common}
+我會附上 original.srt。請交付可下載的 zh-TW.srt 或完整 SRT 純文字。
+網頁版的配音準備：逐句算下一句起點到這一句起點的秒數。抓重要資料及動作，把不影響意思的開頭、贅詞、重複主語移除。短句優先把約四個實際讀音／秒的估算再留約兩成餘裕，技能名、外語、連續數字和停頓另外留時間。時間戳往後拖不能增加同一句的空間。輸出前重新掃過最密的段落，尤其是三秒內的句子。時間壓縮不可改動原作者的意思。實際長度由配音工具測量。"""
     repair = {
         "local": f"請原地修正 {translated}。原語字幕可對照 {original}。",
-        "web": "我會附上目前的繁中 SRT（zh-TW.srt），請交付修好後的完整 SRT。",
+        "web": "以下清單已有原句和實測結果。可依我附上的繁中字幕檔理解前後文。",
     }
     return {"local": local, "web": web, "repair": repair}
 
@@ -314,6 +331,9 @@ class App:
                     "language": settings.get("language", "ja"), "quality": settings.get("quality", 1080),
                     "original": (job / "original.srt").exists(),
                     "translated": bool(digest), "result": current,
+                    "subtitleRevision": digest[:12],
+                    "alternativesReady": bool(repair_options(job, digest)),
+                    "selectedVariants": read_json(marker).get("variants", []) if current else [],
                     "adjusted": read_json(marker).get("adjusted", []) if current else [],
                     "prompts": prompts(job, settings.get("info", self.info))
                                if (job / "original.srt").exists() else None,
@@ -479,8 +499,50 @@ class App:
         try:
             dub.read_srt(tmp, self.manifest(job)["duration"])
             tmp.replace(job / "zh-TW.srt")
+            (job / "repairs.json").unlink(missing_ok=True)
         finally:
             tmp.unlink(missing_ok=True)
+
+    def import_repair(self, content):
+        job = self.project
+        digest = subtitle_hash(job) if job else ""
+        if not digest:
+            raise ValueError("請先匯入繁中字幕檔。")
+        raw = content.lstrip("\ufeff").strip()
+        fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", raw, re.DOTALL | re.IGNORECASE)
+        try:
+            plan = json.loads(fence[1] if fence else raw)
+        except ValueError as error:
+            raise ValueError("無法讀取修正方案，請貼上完整 JSON 或選擇 .json 檔。") from error
+        if not isinstance(plan, dict) or plan.get("revision") != digest[:12]:
+            raise ValueError("修正方案與目前字幕版本不符，請用這個專案的修正提示詞重新整理。")
+
+        cues = dub.read_srt(job / "zh-TW.srt", self.manifest(job)["duration"])
+        originals = {dub.stamp(start): text for start, _, text in cues}
+        targets = {issue["time"] for issue in self.task.issues} or originals.keys()
+        entries = plan.get("repairs")
+        if not isinstance(entries, list) or not entries or len(entries) > len(cues):
+            raise ValueError("修正方案需要包含 repairs 清單。")
+        updates = {}
+        for item in entries:
+            if not isinstance(item, dict):
+                raise ValueError("每個修正項目需要 time 與 options。")
+            timecode = item.get("time")
+            alternatives = item.get("options")
+            if not isinstance(timecode, str) or timecode not in targets or timecode in updates:
+                raise ValueError("修正時間碼不符或重複，請沿用清單中的原始時間碼。")
+            if not isinstance(alternatives, list) or not 1 <= len(alternatives) <= 2:
+                raise ValueError(f"{timecode} 請提供一至兩種短版。")
+            if any(not isinstance(text, str) or not text.strip() or len(text) > 300 or "\n" in text or "\r" in text
+                   for text in alternatives):
+                raise ValueError(f"{timecode} 的短版須為一行字幕文字。")
+            unique = list(dict.fromkeys(text.strip() for text in alternatives if text.strip() != originals[timecode]))
+            if not unique:
+                raise ValueError(f"{timecode} 的短版需與原句不同。")
+            updates[timecode] = unique
+        options = repair_options(job, digest)
+        options.update(updates)
+        write_json(job / "repairs.json", {"revision": digest, "options": options})
 
     def narration(self):
         job = self.project
@@ -490,6 +552,8 @@ class App:
         dub.JOB = job
         dub.RESULT = job / "result"
         original = path.read_bytes()
+        digest = hashlib.sha256(original).hexdigest()
+        options = repair_options(job, digest)
         with tempfile.TemporaryDirectory(prefix=".narration-", dir=job) as directory:
             frozen = Path(directory) / "zh-TW.srt"
             frozen.write_bytes(original)
@@ -501,8 +565,8 @@ class App:
                 run_progress([tool("ffmpeg"), "-nostats", "-progress", "pipe:1", *command[1:]], progress)
                 if path.read_bytes() != original:
                     raise ValueError("字幕在合成途中有變更，請再按一次輸出。")
-            adjusted = dub.render(SimpleNamespace(subtitles=frozen, voice=dub.VOICE), self.update, mux)
-        write_json(job / "result.json", {"sha256": hashlib.sha256(original).hexdigest(), "adjusted": adjusted})
+            adjusted, chosen = dub.render(SimpleNamespace(subtitles=frozen, voice=dub.VOICE), self.update, mux, options)
+        write_json(job / "result.json", {"sha256": render_digest(digest, options), "adjusted": adjusted, "variants": chosen})
         self.update("done", None, "")
 
 
@@ -594,11 +658,15 @@ class Handler(BaseHTTPRequestHandler):
                 with app.lock:
                     if app.task.running:
                         raise ValueError("請等待目前作業完成後再匯入。")
-                    app.import_srt(body["subtitle"])
-                    was_repairing = app.task.stage == "validate" and not app.task.running
-                    app.task = ActiveTask(stage="validate" if was_repairing else "")
+                    if "repair" in body:
+                        app.import_repair(body["repair"])
+                        app.task = ActiveTask(stage="validate")
+                    else:
+                        app.import_srt(body["subtitle"])
+                        was_repairing = app.task.stage == "validate"
+                        app.task = ActiveTask(stage="validate" if was_repairing else "")
             elif route == "api/render":
-                app.start(app.narration, "validate", "正在核對繁中字幕")
+                app.start(app.narration, "audio", "正在準備生成語音")
             elif route in {"api/new", "api/reopen"}:
                 with app.lock:
                     if app.task.running:

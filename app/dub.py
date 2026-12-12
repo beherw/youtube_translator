@@ -193,40 +193,52 @@ def fit_small_overflow(path, pcm, slot_samples):
     return pcm
 
 
-def timed_audio(cues, files, duration, progress=None, adjusted=None):
+def fit_audio(path, slot_samples):
+    pcm = decode(path)
+    target_samples = max(1, slot_samples - round(0.06 * SAMPLE_RATE))
+    speed = len(pcm) / (2 * target_samples)
+    if speed > 1:
+        pcm = decode(path, min(MAX_SPEED, speed * 1.02))
+    fitted = fit_small_overflow(path, pcm, slot_samples)
+    return fitted, fitted is not pcm
+
+
+def timed_audio(cues, files, duration, progress=None, adjusted=None, variants=None, chosen=None):
     too_long = []
+    variants = variants or {}
     for index, (start, _, text) in enumerate(cues):
         next_start = cues[index + 1][0] if index + 1 < len(cues) else duration
         start_sample = round(start * SAMPLE_RATE)
         slot_samples = round(next_start * SAMPLE_RATE) - start_sample
-        path = files[text]
-        pcm = decode(path)
-        target_samples = max(1, slot_samples - round(0.06 * SAMPLE_RATE))
-        speed = len(pcm) / (2 * target_samples)
-        if speed > 1:
-            pcm = decode(path, min(MAX_SPEED, speed * 1.02))
-        if len(pcm) // 2 > slot_samples:
-            fitted = fit_small_overflow(path, pcm, slot_samples)
-            if fitted is not pcm and adjusted is not None:
-                adjusted.append(stamp(start))
-            pcm = fitted
-        samples = len(pcm) // 2
+        timecode = stamp(start)
+        shortest = None
+        for candidate in (text, *variants.get(timecode, [])):
+            pcm, was_adjusted = fit_audio(files[candidate], slot_samples)
+            samples = len(pcm) // 2
+            if 0 < samples <= slot_samples:
+                if was_adjusted and adjusted is not None:
+                    adjusted.append(timecode)
+                if candidate != text and chosen is not None:
+                    chosen.append(timecode)
+                yield start_sample, pcm, candidate
+                break
+            if samples and (shortest is None or samples < shortest[0]):
+                shortest = (samples, candidate)
+        else:
+            samples, tested = shortest or (0, text)
+            too_long.append({"time": timecode, "available": slot_samples / SAMPLE_RATE,
+                             "actual": samples / SAMPLE_RATE, "text": text, "testedText": tested})
         if progress:
             progress(index + 1, len(cues))
-        if not 0 < samples <= slot_samples:
-            too_long.append({"time": stamp(start), "available": slot_samples / SAMPLE_RATE,
-                             "actual": samples / SAMPLE_RATE, "text": text})
-            continue
-        yield start_sample, pcm, text
     if too_long:
         raise TimingError(too_long)
 
 
-def align(cues, files, duration, wav_path, progress=None, adjusted=None):
+def align(cues, files, duration, wav_path, progress=None, adjusted=None, variants=None, chosen=None):
     aligned = []
     with wave.open(str(wav_path), "wb") as track:
         track.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
-        for start_sample, pcm, text in timed_audio(cues, files, duration, progress, adjusted):
+        for start_sample, pcm, text in timed_audio(cues, files, duration, progress, adjusted, variants, chosen):
             track.writeframes(b"\x00\x00" * (start_sample - track.tell()))
             track.writeframes(pcm)
             aligned.append((start_sample / SAMPLE_RATE, track.tell() / SAMPLE_RATE, text))
@@ -247,26 +259,31 @@ def check(args):
     print(f"{len(cues)} 段配音時間皆符合，可執行 render。")
 
 
-def render(args, report=None, mux=None):
+def render(args, report=None, mux=None, variants=None):
     settings, cues = read_narration(args)
+    variants = variants or {}
     if report:
         report("audio", 0, "正在生成台灣國語配音…")
     def speech_progress(done, total):
         if report:
-            report("audio", 0.75 * done / total, f"已備妥 {done}／{total} 組語音")
+            report("audio", done / total, f"已備妥 {done}／{total} 組語音")
     def align_progress(done, total):
         if report:
-            report("audio", 0.75 + 0.25 * done / total, f"已核對 {done}／{total} 段時間")
-    files = asyncio.run(synthesize(cues, args.voice, speech_progress))
+            report("validate", done / total, f"已核對 {done}／{total} 段配音時間")
+    candidate_cues = [(0, 0, text) for options in variants.values() for text in options]
+    files = asyncio.run(synthesize(cues + candidate_cues, args.voice, speech_progress))
+    if report:
+        report("validate", 0, "正在實測配音時長…")
     duration = settings["duration"]
     destination = RESULT
     destination.mkdir(exist_ok=True)
     adjusted = []
+    chosen = []
     with tempfile.TemporaryDirectory(prefix=".render-", dir=destination) as directory:
         wav_path = Path(directory) / "dub.wav"
         srt_path = Path(directory) / "中文配音.srt"
         mp4_path = Path(directory) / "中文配音.mp4"
-        write_srt(srt_path, align(cues, files, duration, wav_path, align_progress, adjusted))
+        write_srt(srt_path, align(cues, files, duration, wav_path, align_progress, adjusted, variants, chosen))
         if report:
             report("video", 0, "正在合成影片…")
         command = [
@@ -284,7 +301,7 @@ def render(args, report=None, mux=None):
             run(*command)
         for path in (mp4_path, srt_path):
             path.replace(destination / path.name)
-    return adjusted
+    return adjusted, chosen
 
 
 def main():

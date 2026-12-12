@@ -21,8 +21,8 @@
         <li data-step="download"><span>下載影片</span></li>
         <li data-step="transcribe"><span>轉錄原語字幕</span></li>
         <li data-step="translate"><button type="button" class="step-link" data-view="translate" disabled>AI 翻譯</button></li>
-        <li data-step="validate"><button type="button" class="step-link" data-view="validate" disabled>校驗翻譯</button></li>
-        <li data-step="audio"><span>合成音檔</span></li>
+        <li data-step="audio"><span>生成語音</span></li>
+        <li data-step="validate"><button type="button" class="step-link" data-view="validate" disabled>驗證配音時長</button></li>
         <li data-step="video"><span>合成影片</span></li>
       </ol>
       <div class="side-actions"><button class="quiet" id="folder">開啟專案資料夾</button><button class="quiet" id="exit">結束程式</button></div>
@@ -76,8 +76,8 @@
         <button id="translation-back" class="quiet step-back" hidden>返回目前步驟</button>
         <p id="project-summary" class="project-summary"></p>
         <div class="options" role="group" aria-label="選擇翻譯工具">
-          <button id="tab-local" class="option" aria-pressed="false"><strong>本機 Codex</strong><span>直接讀寫專案字幕</span></button>
-          <button id="tab-web" class="option" aria-pressed="false"><strong>網頁版 ChatGPT</strong><span>手動上傳並取回字幕</span></button>
+          <button id="tab-local" class="option" aria-pressed="false"><strong>本機 Codex <small class="recommended">推薦</small></strong><span>可直接讀寫專案字幕</span></button>
+          <button id="tab-web" class="option" aria-pressed="false"><strong>網頁版 ChatGPT</strong><span>通常需要更多校對來回</span></button>
         </div>
 
         <div id="local-steps" class="instructions" hidden>
@@ -87,6 +87,7 @@
         </div>
 
         <div id="web-steps" class="instructions" hidden>
+          <p>網頁版無法直接讀到工具的配音時間，通常需要比本機 Codex 多幾輪校對。</p>
           <ol class="handoff">
             <li><span>把原語字幕檔（.srt）上傳到 ChatGPT。</span><a class="button secondary" href="download/original">下載原語字幕檔</a></li>
             <li><span>貼上提示詞，讓 ChatGPT 校正名詞並翻譯。</span><button id="copy-web" class="secondary">複製提示詞</button></li>
@@ -101,6 +102,7 @@
       </section>
 
       <input type="file" id="upload" accept=".srt" class="sr-only" aria-label="選擇繁中字幕檔">
+      <input type="file" id="repair-file" accept=".srt,.json" class="sr-only" aria-label="選擇字幕檔或修正方案">
       <section id="repair" class="panel" hidden>
         <button id="repair-back" class="quiet step-back">← 回到上一步</button>
         <h1 id="repair-title">有幾句需要縮短</h1>
@@ -112,8 +114,14 @@
         </div>
         <div class="actions repair-files">
           <a id="current-srt" class="button secondary" href="download/translated">下載目前的繁中字幕檔（.srt）</a>
-          <button id="repair-upload" class="secondary">重新上傳修正後的字幕檔</button>
+          <button id="repair-upload" class="secondary">上傳修正方案或字幕檔</button>
         </div>
+        <details id="paste-repair" class="fallback">
+          <summary>直接貼上網頁版回傳的修正方案</summary>
+          <label for="repair-json" class="sr-only">修正方案 JSON</label>
+          <textarea id="repair-json" rows="5" placeholder="貼上整段 JSON"></textarea>
+          <button id="repair-apply" class="button secondary">載入修正方案</button>
+        </details>
         <div class="decision">
           <button id="repair-retry" class="primary">重新嘗試輸出 MP4 與 SRT</button>
         </div>

@@ -1,5 +1,5 @@
 const el = id => document.getElementById(id);
-const stages = ["select", "download", "transcribe", "translate", "validate", "audio", "video"];
+const stages = [...el("flow").children].map(node => node.dataset.step);
 const labels = Object.fromEntries([...el("flow").children].map(node => [node.dataset.step, node.textContent.trim()]));
 let state = {busy: false, job: null, issues: []};
 let revision = -1;
@@ -81,9 +81,11 @@ function showMode() {
   }
   el("prompt-details").hidden = !mode;
   if (mode && state.job?.prompts) setValue("prompt", state.job.prompts[mode]);
+  el("paste-repair").hidden = mode === "local";
+  setText("repair-upload", mode === "local" ? "重新上傳修正後的字幕檔" : "上傳修正方案或字幕檔");
   setText("repair-how", mode === "local"
     ? "貼給 Codex 修好後，等工具偵測字幕檔，再重新嘗試輸出。"
-    : "使用網頁版時，把目前的繁中字幕檔與修正提示詞一起交給 AI，再將修正版上傳到這裡。");
+    : "把修正提示詞交給網頁版 AI，讓它一次為每句提供兩個短版。貼上或上傳它回傳的修正方案，工具會試念並選時間放得下的版本。");
 }
 
 function drawFlow(step, current, finished) {
@@ -128,7 +130,7 @@ function showProgress() {
 
 function toggleControls() {
   const locked = pending || state.busy || stopped;
-  for (const id of ["new", "history", "exit", "transcribe", "upload", "render", "repair-upload", "repair-retry", "repair-back", "selection-back", "translation-back", "edit"]) el(id).disabled = locked;
+  for (const id of ["new", "history", "exit", "transcribe", "upload", "render", "repair-upload", "repair-file", "repair-apply", "repair-retry", "repair-back", "selection-back", "translation-back", "edit"]) el(id).disabled = locked;
   el("load-form").querySelector("button").disabled = locked;
   el("render").disabled ||= !state.job?.translated;
   el("repair-retry").disabled ||= !state.job?.translated;
@@ -163,6 +165,8 @@ function drawStatus(next) {
     viewedStep = "";
     el("local-steps").querySelector("details").open = false;
     el("prompt-details").open = false;
+    el("paste-repair").open = false;
+    setValue("repair-json", "");
     setValue("youtube", state.info ? "https://www.youtube.com/watch?v=" + state.info.id : "");
     if (state.info) {
       [begin, end] = state.job?.range || [0, state.info.duration];
@@ -184,7 +188,7 @@ function drawStatus(next) {
   el("selection").hidden = step !== "select" || state.busy;
   el("selection-back").hidden = !viewedStep;
   el("translation-back").hidden = !viewedStep || current === "translate";
-  setText("translation-back", isRepair ? "返回校驗結果" : "返回輸出結果");
+  setText("translation-back", isRepair ? "返回時長檢查" : "返回輸出結果");
   el("loaded").hidden = !state.info;
   el("working").hidden = !state.busy;
   if (state.info) showAudioTrack();
@@ -202,16 +206,22 @@ function drawStatus(next) {
   }
   if (isRepair) {
     const hasIssues = state.issues.length > 0;
-    setText("repair-title", hasIssues ? "有幾句需要縮短" : "已上傳修正後的字幕檔");
+    setText("repair-title", hasIssues ? "有幾句需要縮短"
+      : job.alternativesReady ? "已載入短版修正方案" : "已上傳修正後的字幕檔");
     setText("repair-description", hasIssues
       ? state.issues.length + " 句超過可用時間。只需修這些句子，再重新嘗試輸出。"
-      : "重新嘗試輸出時，會再次檢查字幕和配音時長。");
+      : job.alternativesReady
+        ? "重新嘗試輸出時，會逐句試配短版，選用時間放得下的版本。"
+        : "重新嘗試輸出時，會再次檢查字幕和配音時長。");
     el("repair-guidance").hidden = !hasIssues;
     setValue("issues", issueText());
   }
   if (showResult) {
-    el("adjustments").hidden = !job.adjusted.length;
-    setText("adjustments", "已自動微調 " + job.adjusted.length + " 句的小幅超時。");
+    const summary = [];
+    if (job.adjusted.length) summary.push("已自動微調 " + job.adjusted.length + " 句的小幅超時。");
+    if (job.selectedVariants?.length) summary.push("已採用 " + job.selectedVariants.length + " 句試配通過的短版。");
+    el("adjustments").hidden = !summary.length;
+    setText("adjustments", summary.join(" "));
   }
   showNotice(requestError || (!isRepair ? state.error : ""));
   toggleControls();
@@ -233,12 +243,48 @@ function issueText() {
   ).join("\n");
 }
 
+function webRepairBudget(cue) {
+  const tested = cue.testedText || cue.text;
+  const length = [...tested.replace(/[\s\p{P}\p{S}]/gu, "")].length;
+  const ratio = cue.actual > 0 ? Math.min(1, cue.available / cue.actual) : 1;
+  const estimate = Math.min(length * ratio, cue.available * 4);
+  const target = Math.max(1, Math.floor(estimate * 0.85));
+  const fallback = Math.max(1, Math.floor(estimate * 0.68));
+  const shortest = tested !== cue.text ? "｜已試最短版：" + tested : "";
+  return cue.time + "｜可用 " + cue.available.toFixed(2) + " 秒｜已試 " + cue.actual.toFixed(2)
+    + " 秒｜標準約 " + target + "、更短約 " + fallback + " 個讀音單位｜原句：" + cue.text + shortest;
+}
+
 function repairPrompt() {
-  const chosen = mode || "web";
-  return state.job.prompts.repair[chosen] + "\n\n"
-    + "請只修下列超時的字幕，其他段落與時間軸保持原樣。"
-    + "每句先用約每秒 4 個讀音估算，標點和外語要留停頓。優先移除可省的措辭，保留技能名、判定、方位、數字和分工。"
-    + "例如「站在目標圈最前端」可縮成「站圈前緣」。請回傳或儲存完整繁中 SRT。\n\n" + issueText();
+  const guidance = "優先移除可省的措辭，保留技能名、判定、方位、數字和分工。"
+    + "例如「站在目標圈最前端」可縮成「站圈前緣」。";
+  if (mode === "local") {
+    return state.job.prompts.repair.local + "\n\n"
+      + "只縮短下列超時的字幕，其他段落與時間軸保持原樣。"
+      + guidance + "請儲存完整繁中 SRT。\n\n" + issueText();
+  }
+  const sample = JSON.stringify({
+    revision: state.job.subtitleRevision,
+    repairs: state.issues.map(cue => ({time: cue.time, options: ["改成自然短版", "改成更短的備用句"]}))
+  }, null, 2);
+  return state.job.prompts.repair.web + "\n\n"
+    + "每句請給兩個能直接念的版本，第一個保留自然語序，第二個要明顯更短。"
+    + "表中的字數是由實測時長反推、留有餘裕的寫作目標，數字、外語和停頓按實際念法留空間。"
+    + guidance + "保留列出的時間碼，只輸出一份修正方案 JSON，可下載或貼文字。"
+    + "照下面格式替換每個 options；必要資訊放不下時，寧可超過字數目標，請勿擅改。"
+    + "\n\n" + state.issues.map(webRepairBudget).join("\n") + "\n\n" + sample;
+}
+
+async function importRepair(content) {
+  if (!content.trim()) {
+    showNotice("請貼上網頁版 AI 回傳的修正方案。");
+    return;
+  }
+  if (await action("import", {repair: content})) {
+    setValue("repair-json", "");
+    el("paste-repair").open = false;
+    toast("已載入修正方案");
+  }
 }
 
 async function refresh() {
@@ -321,7 +367,17 @@ for (const button of el("flow").querySelectorAll("[data-view]")) {
   button.addEventListener("click", () => goTo(button.dataset.view === "validate" ? "" : button.dataset.view));
 }
 el("repair-retry").addEventListener("click", () => action("render"));
-el("repair-upload").addEventListener("click", () => el("upload").click());
+el("repair-upload").addEventListener("click", () => el("repair-file").click());
+el("repair-apply").addEventListener("click", () => importRepair(el("repair-json").value));
+el("repair-file").addEventListener("change", async event => {
+  const [file] = event.target.files;
+  if (file) {
+    const content = await file.text();
+    if (file.name.toLowerCase().endsWith(".json")) await importRepair(content);
+    else if (await action("import", {subtitle: content})) toast("已匯入繁中字幕");
+  }
+  event.target.value = "";
+});
 el("copy-repair").addEventListener("click", () => copyText(repairPrompt()));
 el("upload").addEventListener("change", async event => {
   const [file] = event.target.files;
