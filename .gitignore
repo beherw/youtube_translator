@@ -1,0 +1,14 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+.env
+/build/
+/dist/
+/job/
+/result/
+*.mp4
+*.mp3
+*.wav
+*.srt
+*.zip

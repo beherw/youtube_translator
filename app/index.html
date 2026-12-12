@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>貝爾中文配音工具</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="bar-inner">
+      <div class="brand"><span aria-hidden="true" class="brand-icon">◖◗</span><div>貝爾中文配音工具<small>貝爾製作</small></div></div>
+      <div class="actions"><button class="secondary" id="history">專案紀錄</button><button class="primary" id="new">新專案</button></div>
+    </div>
+  </header>
+  <main>
+    <aside class="sidebar" aria-label="製作進度">
+      <ol class="flow" id="flow">
+        <li data-step="select"><span>選取影片範圍</span></li>
+        <li data-step="download"><span>下載影片</span></li>
+        <li data-step="transcribe"><span>轉錄原語字幕</span></li>
+        <li data-step="translate"><span>AI 翻譯</span></li>
+        <li data-step="validate"><span>校驗翻譯</span></li>
+        <li data-step="audio"><span>合成音檔</span></li>
+        <li data-step="video"><span>合成影片</span></li>
+      </ol>
+      <div class="side-actions"><button class="quiet" id="folder">開啟專案資料夾</button><button class="quiet" id="exit">結束程式</button></div>
+    </aside>
+
+    <div class="workspace">
+      <section id="selection" class="panel">
+        <h1>選取影片範圍</h1>
+        <form id="load-form">
+          <label for="youtube">YouTube 網址</label>
+          <div class="joined"><input id="youtube" type="url" placeholder="https://www.youtube.com/watch?v=…" required><button type="submit" class="primary">載入影片</button></div>
+        </form>
+        <div id="loaded" hidden>
+          <div class="video">
+            <img id="thumbnail" alt="" width="144" height="81">
+            <div><h2 id="video-title"></h2><p id="video-duration"></p><a id="preview" target="_blank" rel="noreferrer">在 YouTube 預覽起點 ↗</a></div>
+          </div>
+          <div class="range-title"><label for="begin">選取時間</label><output id="range-length"></output></div>
+          <div class="ranges">
+            <div id="range-fill"></div>
+            <input id="begin-range" aria-label="片段起點" type="range" min="0" step="0.1">
+            <input id="end-range" aria-label="片段終點" type="range" min="0" step="0.1">
+          </div>
+          <div class="fields">
+            <label>起點<input id="begin" inputmode="decimal"></label>
+            <label>終點<input id="end" inputmode="decimal"></label>
+            <label>原語／YouTube 音軌<select id="language" aria-describedby="audio-note">
+              <option value="ja">日文</option><option value="en">英文</option><option value="ko">韓文</option><option value="zh">中文</option><option value="fr">法文</option><option value="de">德文</option><option value="es">西班牙文</option><option value="it">義大利文</option><option value="th">泰文</option><option value="vi">越南文</option><option value="ru">俄文</option><option value="id">印尼文</option>
+            </select></label>
+            <label>畫質上限<select id="quality">
+              <option value="360">360p</option><option value="480">480p</option><option value="720" selected>720p</option><option value="1080">1080p</option>
+            </select></label>
+          </div>
+          <p id="audio-note" class="estimate"></p>
+          <button id="transcribe" class="primary">下載選段並轉錄</button>
+        </div>
+      </section>
+
+      <section id="working" class="panel" hidden>
+        <h1 id="work-title"></h1>
+        <p id="work-description"></p>
+        <progress id="progress" max="1" aria-label="目前階段進度"></progress>
+        <p id="estimate" class="estimate"></p>
+      </section>
+
+      <div id="notice" class="notice" role="alert" hidden></div>
+
+      <section id="translation" class="panel" hidden>
+        <h1>AI 翻譯</h1>
+        <p id="project-summary" class="project-summary"></p>
+        <div class="options" role="group" aria-label="選擇翻譯工具">
+          <button id="tab-local" class="option" aria-pressed="false"><strong>本機 Codex</strong><span>直接讀寫專案字幕</span></button>
+          <button id="tab-web" class="option" aria-pressed="false"><strong>網頁版 ChatGPT</strong><span>手動上傳並取回字幕</span></button>
+        </div>
+
+        <div id="local-steps" class="instructions" hidden>
+          <p>複製提示詞貼給 Codex。它會讀取原語字幕，將繁中 SRT 存回這個專案。儲存後這裡會自動偵測。</p>
+          <button id="copy-local" class="secondary">複製 Codex 提示詞</button>
+          <details class="fallback"><summary>手動匯入繁中字幕</summary><label class="button secondary" for="upload">選擇 SRT</label></details>
+        </div>
+
+        <div id="web-steps" class="instructions" hidden>
+          <ol class="handoff">
+            <li><span>把原語 SRT 上傳到 ChatGPT。</span><a class="button secondary" href="download/original">下載原語 SRT</a></li>
+            <li><span>貼上提示詞，讓 ChatGPT 校正名詞並翻譯。</span><button id="copy-web" class="secondary">複製提示詞</button></li>
+            <li><span>下載翻好的 SRT，再匯入這裡。</span><label class="button secondary" for="upload">匯入繁中 SRT</label></li>
+          </ol>
+        </div>
+        <input type="file" id="upload" accept=".srt" class="sr-only">
+        <details class="fallback" id="prompt-details" hidden><summary>查看提示詞</summary><label class="sr-only" for="prompt">提示詞</label><textarea id="prompt" rows="9" readonly></textarea></details>
+        <div class="decision" id="decision" hidden>
+          <span id="subtitle-state" role="status"></span>
+          <button id="render" class="primary" hidden>輸出 MP4 與 SRT</button>
+        </div>
+      </section>
+
+      <section id="repair" class="panel" hidden>
+        <h1>有幾句需要縮短</h1>
+        <p id="repair-description"></p>
+        <div class="actions repair-actions">
+          <button id="copy-repair" class="primary">複製修正提示詞</button>
+          <a id="current-srt" class="button secondary" href="download/translated">下載目前的繁中 SRT</a>
+        </div>
+        <p id="repair-how"></p>
+        <details class="fallback"><summary>查看超時句子</summary><label class="sr-only" for="issues">超時清單</label><textarea id="issues" readonly rows="7"></textarea></details>
+      </section>
+
+      <section id="result" class="panel" hidden>
+        <h1>配音完成</h1>
+        <p id="adjustments" hidden></p>
+        <div class="actions"><a class="button primary" href="download/mp4">下載中文 MP4</a><a class="button secondary" href="download/srt">下載繁中 SRT</a></div>
+        <div class="youtube-help">
+          <h2>發佈到 YouTube</h2>
+          <ol>
+            <li>到 <a href="https://studio.youtube.com/" target="_blank" rel="noreferrer">YouTube 工作室 ↗</a> 的「建立 → 上傳影片」，選擇中文 MP4。</li>
+            <li>在「瀏覽權限」選私人、不公開或公開。只給自己看就選「私人」。</li>
+            <li>若要提供可切換的繁中字幕，到該影片的「字幕」上傳繁中 SRT，選「含時間資訊」。</li>
+          </ol>
+        </div>
+        <button id="edit" class="quiet">返回修改字幕</button>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="projects">
+    <div class="dialog-head"><h2>專案紀錄</h2><form method="dialog"><button class="quiet" aria-label="關閉專案紀錄">關閉</button></form></div>
+    <div id="project-list"></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

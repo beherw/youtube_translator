@@ -1,0 +1,27 @@
+Included software and upstream sources
+
+CPython 3.12.16 from Python Build Standalone (PSF and bundled licenses in python/)
+https://github.com/astral-sh/python-build-standalone/releases/tag/20261211
+
+FFmpeg and FFprobe 6.1.1 binaries, including the build scripts and source references
+https://github.com/eugeneware/ffmpeg-static/tree/b6.1.1
+https://ffmpeg.org/releases/ffmpeg-6.1.1.tar.xz
+See licenses/ffmpeg.txt for the bundled license.
+
+Node.js 24.4.1 (see licenses/node.txt)
+https://nodejs.org/dist/v24.4.1/
+
+whisper.cpp 1.8.3 (see licenses/whisper.cpp.txt)
+https://github.com/ggml-org/whisper.cpp/tree/v1.8.3
+The bundled multilingual small model was quantized by the whisper.cpp project.
+https://huggingface.co/ggerganov/whisper.cpp
+https://github.com/openai/whisper/blob/main/LICENSE
+
+yt-dlp, yt-dlp-ejs, Edge TTS and their Python dependencies
+Licenses and versions are included in the corresponding site-packages metadata.
+https://github.com/yt-dlp/yt-dlp
+https://github.com/yt-dlp/ejs
+https://github.com/rany2/edge-tts
+
+Windows only: Microsoft Visual C++ 2022 x64 runtime redistributable libraries
+https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist
