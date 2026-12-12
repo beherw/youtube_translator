@@ -48,9 +48,54 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  release:
+  smoke:
     if: github.event_name == 'push'
     needs: package
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            platform: Mac
+          - runner: windows-latest
+            platform: Windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bel-Dub-portable
+          path: dist
+      - name: Test installed package on its platform
+        shell: pwsh
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TAG: ${{ needs.package.outputs.tag }}
+        run: |
+          $zip = "dist/Bel-Dub-$env:PLATFORM-$env:TAG.zip"
+          if ($env:PLATFORM -eq 'Windows') {
+            Expand-Archive $zip smoke
+            $launcher = Get-ChildItem smoke -Recurse -Filter Start.cmd | Select-Object -First 1
+            & $launcher.FullName --check
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $app = Join-Path $launcher.Directory.FullName app
+          } else {
+            ditto -x -k $zip smoke
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $bundle = Get-ChildItem smoke -Recurse -Directory -Filter '*.app' | Select-Object -First 1
+            codesign --verify --deep --strict $bundle.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $app = Join-Path $bundle.FullName Contents/Resources
+          }
+          python tests/session_smoke.py $app
+          exit $LASTEXITCODE
+
+  release:
+    if: github.event_name == 'push'
+    needs: [package, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write

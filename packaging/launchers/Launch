@@ -1,5 +1,0 @@
-#!/bin/bash
-set -eu
-bundle="$(cd "$(dirname "$0")/../Resources" && pwd)"
-unset PYTHONHOME PYTHONPATH
-exec "$bundle/python/bin/python3" -B -E -s -X utf8 "$bundle/app.py" "$@"

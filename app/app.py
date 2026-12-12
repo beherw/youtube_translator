@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 import webbrowser
 
 import dub
+import session
 
 BASE = Path(__file__).resolve().parent
 BIN = BASE / "bin"
@@ -28,6 +29,7 @@ LANGUAGES = {"ja": "日文", "en": "英文", "ko": "韓文", "zh": "中文", "fr
              "vi": "越南文", "ru": "俄文", "id": "印尼文"}
 QUALITY_LIMITS = {360, 480, 720, 1080}
 DEFAULT_QUALITY = 720
+IDLE_SECONDS = 180
 MAX_SUBTITLE_BYTES = 4 * 1024 * 1024
 VIDEO_ID = re.compile(r"[\w-]{11}", re.ASCII)
 SETTINGS = "video.json"
@@ -276,6 +278,9 @@ class App:
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.Lock()
         self.task = ActiveTask()
+        self.last_contact = time.monotonic()
+        self.exiting = False
+        self.transfers = 0
         self.info = None
         self.project = None
         self.revision = 0
@@ -355,8 +360,26 @@ class App:
                 self.task.progress = max(self.task.progress or 0, progress)
             self.task.message = message
 
+    def contact(self):
+        with self.lock:
+            if self.exiting:
+                return False
+            self.last_contact = time.monotonic()
+            return True
+
+    def begin_exit(self, idle_seconds=None):
+        with self.lock:
+            if self.exiting or self.task.running or self.transfers:
+                return False
+            if idle_seconds is not None and time.monotonic() - self.last_contact < idle_seconds:
+                return False
+            self.exiting = True
+            return True
+
     def start(self, function, stage, message):
         with self.lock:
+            if self.exiting:
+                raise ValueError("程式正在結束，請重新開啟。")
             if self.task.running:
                 raise ValueError("目前有作業正在執行。")
             self.task = ActiveTask(running=True, stage=stage, message=message, started=time.monotonic())
@@ -373,6 +396,7 @@ class App:
             finally:
                 with self.lock:
                     self.task.running = False
+                    self.last_contact = time.monotonic()
         threading.Thread(target=execute, daemon=True).start()
 
     def reset(self):
@@ -601,9 +625,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(path.name))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                self.wfile.write(chunk)
+        app = self.server.app
+        with app.lock:
+            app.transfers += 1
+        try:
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    self.wfile.write(chunk)
+        finally:
+            with app.lock:
+                app.transfers -= 1
+                app.last_contact = time.monotonic()
+
 
     def route(self):
         if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
@@ -615,7 +648,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         route = self.route()
         app = self.server.app
-        if route in {"", "app.js", "style.css"}:
+        if route is not None and not app.contact():
+            self.send({"error": "程式正在結束。"}, 503)
+            return
+        if route == "api/session":
+            self.send({"session": True})
+        elif route in {"", "app.js", "style.css"}:
             mime = {"": "text/html", "app.js": "text/javascript", "style.css": "text/css"}[route]
             self.send((BASE / (route or "index.html")).read_bytes(), media=mime + "; charset=utf-8")
         elif route == "api/status":
@@ -648,6 +686,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send({"error": "此操作必須從本機介面開始。"}, 403)
             return
         app = self.server.app
+        if not app.contact():
+            self.send({"error": "程式正在結束。"}, 503)
+            return
         try:
             length = int(self.headers.get("Content-Length", 0))
             if length > MAX_SUBTITLE_BYTES or length < 0:
@@ -688,12 +729,38 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     subprocess.Popen(["open", str(target)])
             elif route == "api/exit":
-                if app.task.running:
-                    raise ValueError("請等待目前作業完成。")
+                if not app.begin_exit():
+                    raise ValueError("請等待目前作業或下載完成。")
+                self.send({"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
             self.send({"ok": True})
         except (ValueError, KeyError, OSError, TypeError) as error:
             self.send({"error": str(error)}, 400)
+
+
+def serve(root, address_file, open_page, idle_seconds):
+    app = App(root)
+    stop = threading.Event()
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.app = app
+        address = f"http://127.0.0.1:{server.server_port}/{app.token}/"
+
+        def expire_when_idle():
+            while not stop.wait(min(idle_seconds, 1)):
+                if app.begin_exit(idle_seconds):
+                    server.shutdown()
+                    return
+
+        session.publish(address_file, address)
+        try:
+            open_page(address)
+            if idle_seconds:
+                threading.Thread(target=expire_when_idle, daemon=True).start()
+            server.serve_forever()
+        finally:
+            stop.set()
+            address_file.unlink(missing_ok=True)
 
 
 def main():
@@ -701,14 +768,17 @@ def main():
     parser.add_argument("--data", type=Path, default=Path.home() / "Documents" / "中文配音工作室")
     parser.add_argument("--no-browser", action="store_true")
     options = parser.parse_args()
-    app = App(options.data.resolve())
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        server.app = app
-        url = f"http://127.0.0.1:{server.server_port}/{app.token}/"
-        print(url, flush=True)
-        if not options.no_browser:
-            webbrowser.open(url)
-        server.serve_forever()
+    root = options.data.resolve()
+
+    def open_page(address):
+        if options.no_browser:
+            print(address, flush=True)
+        elif not webbrowser.open(address):
+            raise RuntimeError("無法開啟預設瀏覽器。請確認系統的預設瀏覽器設定後再啟動。")
+
+    session.launch(root, lambda path: serve(root, path, open_page,
+                                          None if options.no_browser else IDLE_SECONDS),
+                   open_page)
 
 
 if __name__ == "__main__":

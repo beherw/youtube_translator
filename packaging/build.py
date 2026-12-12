@@ -181,8 +181,8 @@ def build(platform, assets, source, work, build_number):
         launchers = contents / "MacOS"
         launchers.mkdir(parents=True)
         launcher = launchers / "Launch"
-        shutil.copyfile(PACKAGING / "launchers" / "Launch", launcher)
-        launcher.chmod(0o755)
+        run("xcrun", "swiftc", "-O", "-target", "arm64-apple-macos13",
+            str(PACKAGING / "launchers" / "Launch.swift"), "-o", str(launcher))
         plist = plistlib.loads((PACKAGING / "launchers" / "Info.plist").read_bytes())
         plist["CFBundleShortVersionString"] = VERSION
         plist["CFBundleVersion"] = str(5 + build_number)
